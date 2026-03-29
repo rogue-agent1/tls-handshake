@@ -1,6 +1,6 @@
-# TLS Handshake Simulator
+# tls-handshake
 
-TLS Handshake Simulator — zero-dependency Python implementation.
+TLS handshake protocol simulator. Single-file Python CLI, zero dependencies.
 
 ## Usage
 

@@ -1,47 +1,51 @@
 #!/usr/bin/env python3
-"""TLS 1.3 handshake simulation with key exchange and cipher negotiation."""
-import sys, hashlib, os, hmac
-
-class TLSRecord:
-    def __init__(self, content_type, data):
-        self.content_type = content_type; self.data = data
+"""TLS handshake — simplified protocol simulator."""
+import hashlib, os, sys
 
 class TLSClient:
     def __init__(self):
-        self.client_random = os.urandom(32)
-        self.cipher_suites = ["TLS_AES_256_GCM_SHA384","TLS_AES_128_GCM_SHA256","TLS_CHACHA20_POLY1305_SHA256"]
-        self.state = "INIT"; self.master_secret = None
+        self.client_random = os.urandom(16).hex()[:32]
+        self.cipher_suites = ["TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305"]
+        self.session_key = None
     def client_hello(self):
-        self.state = "HELLO_SENT"
-        return {"type":"ClientHello","random":self.client_random.hex()[:16],
-                "ciphers":self.cipher_suites,"extensions":["server_name","key_share","psk"]}
-    def handle_server_hello(self, msg):
-        self.server_random = bytes.fromhex(msg["random"])
-        self.cipher = msg["cipher"]; self.state = "NEGOTIATED"
-        self.master_secret = hashlib.sha256(self.client_random + self.server_random).digest()
-        return self.master_secret.hex()[:16]
+        return {"type": "ClientHello", "version": "TLS 1.3", "random": self.client_random,
+                "cipher_suites": self.cipher_suites}
+    def process_server_hello(self, msg):
+        self.server_random = msg["random"]
+        self.cipher = msg["cipher_suite"]
+        self.session_key = hashlib.sha256(f"{self.client_random}{self.server_random}".encode()).hexdigest()[:32]
+    def finished(self):
+        verify = hashlib.sha256(f"client_finished:{self.session_key}".encode()).hexdigest()[:16]
+        return {"type": "Finished", "verify_data": verify}
 
 class TLSServer:
-    def __init__(self):
-        self.server_random = os.urandom(32)
-        self.supported = ["TLS_AES_256_GCM_SHA384","TLS_AES_128_GCM_SHA256"]
-        self.cert = {"subject":"example.com","issuer":"CA","serial":"ABC123"}
-    def handle_client_hello(self, msg):
-        for c in msg["ciphers"]:
-            if c in self.supported:
-                return {"type":"ServerHello","random":self.server_random.hex()[:16],
-                        "cipher":c,"certificate":self.cert}
-        return None
+    def __init__(self, cert="server.example.com"):
+        self.cert = cert; self.server_random = os.urandom(16).hex()[:32]
+        self.session_key = None
+    def server_hello(self, client_hello):
+        cipher = client_hello["cipher_suites"][0]
+        self.client_random = client_hello["random"]
+        self.session_key = hashlib.sha256(f"{self.client_random}{self.server_random}".encode()).hexdigest()[:32]
+        return {"type": "ServerHello", "version": "TLS 1.3", "random": self.server_random,
+                "cipher_suite": cipher, "certificate": self.cert}
 
-def main():
-    client, server = TLSClient(), TLSServer()
+if __name__ == "__main__":
+    client = TLSClient(); server = TLSServer()
+    print("=== TLS 1.3 Handshake ===\n")
     ch = client.client_hello()
-    print(f"  ClientHello: ciphers={len(ch['ciphers'])}, random={ch['random']}")
-    sh = server.handle_client_hello(ch)
-    print(f"  ServerHello: cipher={sh['cipher']}, cert={sh['certificate']['subject']}")
-    secret = client.handle_server_hello(sh)
-    print(f"  Negotiated: {client.cipher}")
-    print(f"  Master secret: {secret}...")
-    print(f"  Handshake complete! State={client.state}")
-
-if __name__ == "__main__": main()
+    print(f"1. Client -> Server: {ch['type']}")
+    print(f"   Random: {ch['random'][:16]}...")
+    print(f"   Ciphers: {ch['cipher_suites']}")
+    sh = server.server_hello(ch)
+    print(f"\n2. Server -> Client: {sh['type']}")
+    print(f"   Random: {sh['random'][:16]}...")
+    print(f"   Cipher: {sh['cipher_suite']}")
+    print(f"   Cert: {sh['certificate']}")
+    client.process_server_hello(sh)
+    fin = client.finished()
+    print(f"\n3. Client -> Server: {fin['type']}")
+    print(f"   Verify: {fin['verify_data']}")
+    print(f"\n=== Handshake Complete ===")
+    print(f"Session key (client): {client.session_key[:16]}...")
+    print(f"Session key (server): {server.session_key[:16]}...")
+    print(f"Keys match: {client.session_key == server.session_key}")
